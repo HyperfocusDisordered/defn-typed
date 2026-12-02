@@ -119,6 +119,24 @@
       (is (= ["WARN defn-typed.kondo: example.schema/kind is code, not a schema literal, so it reads as :any"]
              (re-seq #"[^\n]+" (str err)))))))
 
+(deftest code-nested-in-a-schema-reads-as-any
+  (testing "a code form nested in a def's schema literal (here inside a map entry's vector) reads as :any at its position:
+            emit! does not throw, the row is typed :any, and one warning line names the def that holds the form"
+    (let [dir (temp-dir)
+          out (str (io/file dir "config.edn"))
+          err (java.io.StringWriter.)]
+      (spit (io/file dir "schema.clj")
+            "(ns example.nested)\n(def row [:map [:kind (into [:enum] (map name) (sort #{\"a\" \"b\"}))] [:id :int]])\n")
+      (spit (io/file dir "caller.clj")
+            "(ns example.caller (:require [example.nested :as n] [defn-typed.core :refer [defn-typed]]))\n(defn-typed take-row {:row n/row} -> :int 1)\n")
+      (is (= {:written? true :fns 1 :out out}
+             (binding [*err* err] (kondo/emit! {:src-dirs [(str dir)] :out out}))))
+      (is (= (kondo/config-text [{:ns 'example.caller :name 'take-row
+                                  :schema [:=> [:cat [:map [:row [:map [:kind :any] [:id :int]]]]] :int]}])
+             (slurp out)))
+      (is (= ["WARN defn-typed.kondo: example.nested/row is code, not a schema literal, so it reads as :any"]
+             (re-seq #"[^\n]+" (str err)))))))
+
 (deftest malli-registry-untouched
   (let [before (m/function-schemas)]
     (kondo/emit! {:src-dirs [fixture-dir] :out (str (io/file (temp-dir) "config.edn"))})
