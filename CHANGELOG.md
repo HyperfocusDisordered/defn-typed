@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.9 (2026-12-03)
+
+- `defn-typed.kondo`: a code form nested in a schema, not only a def's whole value (`[:kind (into [:enum] …)]`
+  inside a def's vector literal, or in a defn-typed row), reads as `:any` at its position, and the one `WARN` line
+  on `*err*` names the def or function that holds it. Before, malli rejected the form and `emit!` threw, so no
+  types were written after any edit of a file that named such a schema.
+
 ## 0.3.8 (2026-12-03)
 
 - `defn-typed.kondo`: a def whose value is code, not a schema literal (`(into [:enum] …)`), reads as `:any` in
