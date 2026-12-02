@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.8 (2026-12-03)
+
+- `defn-typed.kondo`: a def whose value is code, not a schema literal (`(into [:enum] …)`), reads as `:any` in
+  the types where a schema names it, and `emit!` prints one `WARN` line on `*err*` naming the def. Before, malli
+  rejected the form and `emit!` threw, so no types were written after any edit.
+
 ## 0.3.6 (2026-11-15)
 
 - `defn-typed.kondo` resolves schema references qualified by a required namespace or its alias,
