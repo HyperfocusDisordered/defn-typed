@@ -91,12 +91,19 @@
                                           :when (and (vector? spec) (even? (count (rest spec))))]
                                       spec)))})))
 
+(defn- code-value?
+  "Whether a top-level def's value is code (a list form, as `(into [:enum] …)` reads) rather than a schema literal."
+  [value]
+  (seq? value))
+
 (defn resolved-schema
   "schema of ns-sym with every symbol naming a def (schema-defs) of its own ns, a referred ns,
    or a required ns (qualified by name or alias), replaced by that def's value at any depth, and every
    `[:fn …]` replaced by `:any`: a cljs predicate cannot run on the JVM, and clj-kondo types `:fn`
-   as `:any` anyway. Any other symbol stays (malli's predicate names: `string?`, `pos-int?` …)."
-  [{:keys [defs refers ns-sym schema]}]
+   as `:any` anyway. A def whose value is code stands for `:any` (it is no schema literal), and its
+   [ns def] is added to the code-defs atom when one is given. Any other symbol stays (malli's predicate
+   names: `string?`, `pos-int?` …)."
+  [{:keys [defs refers ns-sym schema code-defs]}]
   (let [own (get defs ns-sym)]
     (prewalk (fn [x]
                (let [home (get-in refers [ns-sym (if (and (symbol? x) (namespace x))
@@ -104,10 +111,15 @@
                      var-name (if (and (symbol? x) (namespace x)) (symbol (name x)) x)]
                  (cond
                    (and (vector? x) (= :fn (first x))) :any
+                   (and (symbol? x) (contains? own x) (code-value? (get own x)))
+                   (do (some-> code-defs (swap! conj [ns-sym x])) :any)
                    (and (symbol? x) (contains? own x))
-                   (resolved-schema {:defs defs :refers refers :ns-sym ns-sym :schema (get own x)})
+                   (resolved-schema {:defs defs :refers refers :ns-sym ns-sym :code-defs code-defs :schema (get own x)})
+                   (and (symbol? x) home (contains? (get defs home) var-name) (code-value? (get-in defs [home var-name])))
+                   (do (some-> code-defs (swap! conj [home var-name])) :any)
                    (and (symbol? x) home (contains? (get defs home) var-name))
-                   (resolved-schema {:defs defs :refers refers :ns-sym home :schema (get-in defs [home var-name])})
+                   (resolved-schema {:defs defs :refers refers :ns-sym home :code-defs code-defs
+                                     :schema (get-in defs [home var-name])})
                    :else x)))
              schema)))
 
@@ -135,8 +147,9 @@
    defnt form (typed-form-schema) and each defn / defn- with a `:malli/schema` (plain-defn-schema),
    its schema resolved (resolved-schema); a defn-typed input then marked by defaults-optional
    again, which reaches the defaults a resolved symbol brought in, as the macro's
-   optional-if-defaulted does for a row typed by a symbol when it loads."
-  [src-dirs]
+   optional-if-defaulted does for a row typed by a symbol when it loads. A code-valued def a schema
+   names is added to the code-defs atom (resolved-schema)."
+  [src-dirs code-defs]
   (let [parsed (for [src-dir src-dirs
                      source (file-seq (file src-dir))
                      :when (and (.isFile source) (re-find #"\.clj[sc]?$" (.getName source)))
@@ -156,7 +169,7 @@
                      schema (cond typed? (typed-form-schema path form)
                                   (plain-defn? form) (plain-defn-schema form))]
                :when schema
-               :let [resolved (resolved-schema {:defs defs :refers refers :ns-sym ns-sym :schema schema})]]
+               :let [resolved (resolved-schema {:defs defs :refers refers :ns-sym ns-sym :code-defs code-defs :schema schema})]]
            {:ns ns-sym
             :name (second form)
             :file path
@@ -170,7 +183,8 @@
    source (function-entries) — a .cljs file through its :cljs reader branches, a .clj / .cljc file
    through its :clj ones. In a schema, a symbol naming a top-level def of the same ns (or of the ns
    it is referred from or names via its require or alias), a defn-typed function's `<name>-props` included, stands for that def's
-   value, and `[:fn …]` for `:any` (resolved-schema); metadata on a defn-typed input map becomes the map's props
+   value, and `[:fn …]` for `:any` (resolved-schema); a def whose value is code also reads as `:any`, with one
+   WARN line on *err* naming it; metadata on a defn-typed input map becomes the map's props
    (typed-form-schema). malli.clj-kondo turns the signatures into config; every map prints sorted
    by key (config-text), so the same sources give the same text, and out is written only when
    that text differs from the file's. malli's global function-schema registry is never touched,
@@ -181,10 +195,14 @@
   :src-dirs [:sequential :string]
   :out      :string
 } -> [:map [:written? :boolean] [:fns :int] [:out :string]]
-  (let [entries (function-entries src-dirs)
+  (let [code-defs (atom #{})
+        entries (function-entries src-dirs code-defs)
         text (config-text entries)
         target (file out)
         written? (not (and (.exists target) (= text (slurp target))))]
+    (binding [*out* *err*]
+      (doseq [[def-ns def-sym] (sort @code-defs)]
+        (println (str "WARN defn-typed.kondo: " def-ns "/" def-sym " is code, not a schema literal, so it reads as :any"))))
     (when written?
       (make-parents target)
       (spit target text))
