@@ -101,6 +101,24 @@
       (is (= {:arities {1 {:args [{:op :keys :req {:id :int}}] :ret {:op :keys}}}}
              (get-in (edn/read-string (slurp out)) [:linters :type-mismatch :namespaces 'kondo-fixture.row 'tagged]))))))
 
+(deftest code-valued-def-reads-as-any
+  (testing "a def whose value is code (not a schema literal) reads as :any where a schema names it: emit! does not throw,
+            the row is typed :any, and one warning line names the def"
+    (let [dir (temp-dir)
+          out (str (io/file dir "config.edn"))
+          err (java.io.StringWriter.)]
+      (spit (io/file dir "schema.clj")
+            "(ns example.schema)\n(def kind (into [:enum] (map name) (sort #{\"a\" \"b\"})))\n(def row [:map [:kind kind] [:id :int]])\n")
+      (spit (io/file dir "caller.clj")
+            "(ns example.caller (:require [example.schema :as s] [defn-typed.core :refer [defn-typed]]))\n(defn-typed take-row {:row s/row} -> :int 1)\n")
+      (is (= {:written? true :fns 1 :out out}
+             (binding [*err* err] (kondo/emit! {:src-dirs [(str dir)] :out out}))))
+      (is (= (kondo/config-text [{:ns 'example.caller :name 'take-row
+                                  :schema [:=> [:cat [:map [:row [:map [:kind :any] [:id :int]]]]] :int]}])
+             (slurp out)))
+      (is (= ["WARN defn-typed.kondo: example.schema/kind is code, not a schema literal, so it reads as :any"]
+             (re-seq #"[^\n]+" (str err)))))))
+
 (deftest malli-registry-untouched
   (let [before (m/function-schemas)]
     (kondo/emit! {:src-dirs [fixture-dir] :out (str (io/file (temp-dir) "config.edn"))})
