@@ -680,3 +680,44 @@
       (finally (remove-ns 'defn-typed.schema-cases))))
   (testing "valid schemas: check-var-schemas! returns the var"
     (is (= #'padded (core/check-var-schemas! #'padded)))))
+
+(def ^:private no-default-schema
+  [:map {:closed true}
+   [:id :int] [:kind :keyword] [:title [:maybe :string]]
+   [:tags [:vector :string]] [:items [:sequential [:map [:price :int] [:qty :int]]]]])
+
+(def ^:private defaulted-schema
+  [:map [:id :int] [:qty [:int {:default 1}]] [:items [:sequential [:map [:q [:int {:default 2}]]]]]])
+
+(defmacro ^:private visited-rows
+  "[result n]: the value of expr and how many rows fill-row was asked to fill meanwhile."
+  [expr]
+  `(let [n# (atom 0)
+         fill-row# @#'core/fill-row
+         result# (with-redefs [core/fill-row (fn [m# row#] (swap! n# inc) (fill-row# m# row#))] ~expr)]
+     [result# @n#]))
+
+(deftest with-defaults-no-default-schema-returns-input
+  (testing "a schema that holds no :default anywhere gives the very map back, with no row looked at, the first call as the later ones"
+    (let [props {:id 1 :kind :a :title nil :tags ["x"] :items [{:price 1 :qty 2}]}]
+      (dotimes [_ 3]
+        (let [[result visited] (visited-rows (core/with-defaults no-default-schema props))]
+          (is (identical? props result))
+          (is (= 0 visited))))))
+  (testing "a row-value of such a row type: the key's own value, no row looked at"
+    (let [row [:items [:sequential [:map [:price :int] [:qty :int]]]]
+          m {:items [{:price 1 :qty 2}]}
+          [result visited] (visited-rows (core/row-value row m))]
+      (is (identical? (:items m) result))
+      (is (= 0 visited))))
+  (testing "nil props read as {}, as before"
+    (is (= {} (core/with-defaults no-default-schema nil)))))
+
+(deftest with-defaults-defaulted-schema-unchanged
+  (testing "a schema holding a :default keeps filling: absent keys, nested items, explicit nil stays"
+    (is (= {:id 1 :qty 1 :items [{:q 2} {:q 5}]}
+           (core/with-defaults defaulted-schema {:id 1 :items [{} {:q 5}]})))
+    (is (= {:id 1 :qty nil :items []} (core/with-defaults defaulted-schema {:id 1 :qty nil :items []})))
+    (is (= 3 (second (visited-rows (core/with-defaults defaulted-schema {:id 1 :items []})))))
+    (is (= 1 (core/row-value [:qty [:int {:default 1}]] {})))
+    (is (= [{:q 2}] (core/row-value [:items [:sequential [:map [:q [:int {:default 2}]]]]] {:items [{}]})))))

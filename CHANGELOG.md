@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `with-defaults` and `row-value` read no row of a schema that holds no `:default` at any depth, and hand the value back
+  unchanged; that is decided once per schema object (a weak map in clj, a `WeakMap` in cljs). A call of a function whose
+  row type is a schema var (`{:row visit-row-schema}`) had walked every row of that schema on each call; on a 19-row
+  schema one call went from 20 `fill-row` visits (about 2500 ns) to none (about 90 ns). A schema with a default behaves as before.
+
 ## 0.3.9 (2026-12-03)
 
 - `defn-typed.kondo`: a code form nested in a schema, not only a def's whole value (`[:kind (into [:enum] …)]`

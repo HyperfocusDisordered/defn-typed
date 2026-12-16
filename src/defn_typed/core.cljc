@@ -2321,6 +2321,33 @@
 
 (declare with-defaults)
 
+;; Whether a schema holds a default is decided once per schema object (the rows of the evaluated
+;; `<name>-props` or of a symbol-typed row are the same objects on every call); a call over a schema
+;; with none then reads no row. clj: weak keys, so a schema built per call does not stay alive.
+(def ^:private defaults-decided
+  #?(:clj (java.util.Collections/synchronizedMap (java.util.WeakHashMap.))
+     :cljs (js/WeakMap.)))
+
+(defn- fills-defaults?
+  "Whether with-defaults can change a value of schema: it holds a `:default` at any depth
+   (defaults-inside?), answered from the once-per-schema decision."
+  [schema]
+  (if-not (vector? schema)
+    (defaults-inside? schema)
+    #?(:clj (let [^java.util.Map decided defaults-decided
+                  known (.get decided schema)]
+              (if (nil? known)
+                (let [answer (boolean (defaults-inside? schema))]
+                  (.put decided schema answer)
+                  answer)
+                known))
+       :cljs (let [known (.get defaults-decided schema)]
+               (if (undefined? known)
+                 (let [answer (boolean (defaults-inside? schema))]
+                   (.set defaults-decided schema answer)
+                   answer)
+                 known)))))
+
 (defn- fill-value
   "value with the defaults schema holds filled at any depth: a map under `[:map …]` (with-defaults),
    each item of a sequential value under `[:sequential …]` / `[:vector …]` whose item schema holds
@@ -2332,7 +2359,7 @@
     :maybe (fill-value (peek schema) value)
     (:sequential :vector) (let [items (peek schema)]
                             (cond
-                              (not (and (sequential? value) (defaults-inside? items))) value
+                              (not (and (sequential? value) (fills-defaults? items))) value
                               (vector? value) (mapv #(fill-value items %) value)
                               :else (map #(fill-value items %) value)))
     ;; any other schema: with-defaults leaves its value as it is
@@ -2357,13 +2384,18 @@
    depth: a map under `[:map …]`, the items of `[:sequential …]` / `[:vector …]`, a value under
    `[:maybe …]`. nil props = {}."
   [schema props]
-  (reduce fill-row (or props {}) (filter vector? (rest schema))))
+  (if (fills-defaults? schema)
+    (reduce fill-row (or props {}) (filter vector? (rest schema)))
+    (or props {})))
 
 (defn row-value
   "The value with-defaults gives row's key of m: what a defn-typed binds for a row whose defaults
    only the evaluated schema shows (a symbol or a call as its type, defaults inside its type)."
   [row m]
-  (get (fill-row m row) (first row)))
+  (let [[k _ type] (row-parts row)]
+    (if (or (contains? (schema-props type) :default) (fills-defaults? type))
+      (get (fill-row m row) k)
+      (get m k))))
 
 ;; qualified: cljs resolves a macro of the ns being compiled only through its ns name
 (defn-typed.core/tests #'with-defaults
