@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.10 (2026-12-18)
 
 - `with-defaults` and `row-value` read no row of a schema that holds no `:default` at any depth, and hand the value back
   unchanged; that is decided once per schema object (a weak map in clj, a `WeakMap` in cljs). A call of a function whose
